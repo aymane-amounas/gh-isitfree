@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""gh isitfree: is this GitHub issue really free, before you spend an evening on it?"""
+import json
+import re
+import subprocess
+import sys
+
+USAGE = """usage:
+  gh isitfree OWNER/REPO#NUMBER   check one issue (an issue URL works too)
+  gh isitfree OWNER/REPO          check the 30 newest open issues
+
+exit code for one issue: 0 FREE, 1 CHECK, 2 TAKEN, 3 error"""
+
+FIELDS = """
+  number title body state
+  assignees { totalCount }
+  timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+    nodes {
+      ... on CrossReferencedEvent { source { ... on PullRequest { url state } } }
+      ... on ConnectedEvent { subject { ... on PullRequest { url state } } }
+    }
+  }
+  comments(last: 50) { nodes { body author { login } } }
+"""
+ONE = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){%s}}}" % FIELDS
+MANY = ("query($o:String!,$r:String!){repository(owner:$o,name:$r){issues(first:30,states:OPEN,"
+        "orderBy:{field:CREATED_AT,direction:DESC}){nodes{%s}}}}" % FIELDS)
+
+CLAIM = re.compile(
+    r"\b(i(?:'|’)?d like to (?:work on|take)|i would like to (?:work on|take)|"
+    r"i(?:'|’)?m (?:now )?working on|i am working on|i(?:'|’)?ll (?:take|work on|open a pr|send a pr)|"
+    r"can i (?:work on|take)|assign (?:this |it )?(?:issue )?to me)\b", re.I)
+FIXED = re.compile(r"\b(looks? fixed|already (?:been )?fixed|fixed (?:on|in) (?:`?(?:main|master)`?|v?\d))", re.I)
+OFFER = re.compile(
+    r"\b((?:can|will|happy to|going to|willing to) (?:open|submit|send) (?:a )?(?:pr|pull request|fix)|"
+    r"i have (?:a )?(?:patch|fix)\b)", re.I)
+
+TAKEN, CHECK, FREE = 2, 1, 0
+NAMES = {TAKEN: "TAKEN", CHECK: "CHECK", FREE: "FREE"}
+
+
+def own_words(text):
+    """Drop quoted lines and unticked template boxes: neither is the author's claim."""
+    return "\n".join(
+        line for line in (text or "").splitlines()
+        if not line.lstrip().startswith((">", "- [ ]", "* [ ]"))
+    )
+
+
+def verdict(issue):
+    """Return (level, reasons) for one issue as GraphQL returns it."""
+    found = []
+    if issue["state"] != "OPEN":
+        found.append((TAKEN, "the issue is closed"))
+    if issue["assignees"]["totalCount"]:
+        found.append((TAKEN, "someone is assigned"))
+    prs = {}
+    for node in issue["timelineItems"]["nodes"]:
+        pr = node.get("source") or node.get("subject") or {}
+        if pr.get("url"):
+            prs[pr["url"]] = pr["state"]
+    for url, state in prs.items():
+        if state == "OPEN":
+            found.append((TAKEN, "open pull request: " + url))
+        elif state == "MERGED":
+            found.append((CHECK, "a merged pull request mentions it, maybe already fixed: " + url))
+    for comment in issue["comments"]["nodes"]:
+        who = (comment.get("author") or {}).get("login", "someone")
+        text = own_words(comment["body"])
+        if FIXED.search(text):
+            found.append((CHECK, who + " says it looks fixed"))
+        if CLAIM.search(text):
+            found.append((CHECK, who + " says they are taking it"))
+    if OFFER.search(own_words(issue["body"])):
+        found.append((CHECK, "the reporter offers to send the fix"))
+    level = max((lvl for lvl, _ in found), default=FREE)
+    return level, [reason for _, reason in found]
+
+
+def clean(text):
+    """Titles and names come from strangers: no terminal control characters."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def parse(target):
+    """Split a target into (owner, repo, number or None)."""
+    match = re.fullmatch(
+        r"(?:https://github\.com/)?([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:(?:#|/issues/)(\d+))?/?", target)
+    if not match:
+        raise ValueError("not OWNER/REPO, OWNER/REPO#NUMBER or an issue URL: " + target)
+    owner, repo, number = match.groups()
+    return owner, repo, int(number) if number else None
+
+
+def fetch(owner, repo, number):
+    # -f sends a string, -F a typed value. A list, never a shell.
+    cmd = ["gh", "api", "graphql", "-f", "query=" + (ONE if number else MANY),
+           "-f", "o=" + owner, "-f", "r=" + repo]
+    if number:
+        cmd += ["-F", "n=%d" % number]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or "gh failed")
+    data = json.loads(done.stdout)["data"]["repository"]
+    return [data["issue"]] if number else data["issues"]["nodes"]
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv[:1] in (["-h"], ["--help"]) else 3
+    try:
+        owner, repo, number = parse(argv[0])
+        issues = fetch(owner, repo, number)
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        print("isitfree: " + clean(str(error)), file=sys.stderr)
+        return 3
+    level = FREE
+    for issue in issues:
+        level, reasons = verdict(issue)
+        print("%-5s #%d %s" % (NAMES[level], issue["number"], clean(issue["title"])))
+        for reason in reasons:
+            print("      - " + clean(reason))
+    return level if number else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
