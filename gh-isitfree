@@ -22,9 +22,12 @@ FIELDS = """
   }
   comments(last: 50) { nodes { body author { login } } }
 """
-ONE = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){%s}}}" % FIELDS
-MANY = ("query($o:String!,$r:String!){repository(owner:$o,name:$r){issues(first:30,states:OPEN,"
-        "orderBy:{field:CREATED_AT,direction:DESC}){nodes{%s}}}}" % FIELDS)
+# Newest open pull requests, to spot a fix that never linked its issue.
+PULLS = "pullRequests(first:100,states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}){nodes{url title}}"
+ONE = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){%s issue(number:$n){%s}}}"
+       % (PULLS, FIELDS))
+MANY = ("query($o:String!,$r:String!){repository(owner:$o,name:$r){%s issues(first:30,states:OPEN,"
+        "orderBy:{field:CREATED_AT,direction:DESC}){nodes{%s}}}}" % (PULLS, FIELDS))
 
 CLAIM = re.compile(
     r"\b(i(?:'|’)?d like to (?:work on|take)|i would like to (?:work on|take)|"
@@ -49,7 +52,15 @@ def own_words(text):
     )
 
 
-def verdict(issue):
+COMMON = set("after before cannot crash does error fail from have into issue that this when will with without".split())
+
+
+def words(title):
+    """The distinctive words of a title, plurals folded."""
+    return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", title.lower()) if w not in COMMON}
+
+
+def verdict(issue, pulls=()):
     """Return (level, reasons) for one issue as GraphQL returns it."""
     found = []
     if issue["state"] != "OPEN":
@@ -66,6 +77,10 @@ def verdict(issue):
             found.append((TAKEN, "open pull request: " + url))
         elif state == "MERGED":
             found.append((CHECK, "a merged pull request mentions it, maybe already fixed: " + url))
+    for pull in pulls:
+        # shortcut: three shared title words, compare changed files if this gets noisy
+        if pull["url"] not in prs and len(words(issue["title"]) & words(pull["title"])) >= 3:
+            found.append((CHECK, "an open pull request has a similar title: " + pull["url"]))
     for comment in issue["comments"]["nodes"]:
         who = (comment.get("author") or {}).get("login", "someone")
         text = own_words(comment["body"])
@@ -104,7 +119,8 @@ def fetch(owner, repo, number):
     if done.returncode:
         raise RuntimeError(done.stderr.strip() or "gh failed")
     data = json.loads(done.stdout)["data"]["repository"]
-    return [data["issue"]] if number else data["issues"]["nodes"]
+    issues = [data["issue"]] if number else data["issues"]["nodes"]
+    return issues, data["pullRequests"]["nodes"]
 
 
 def main(argv):
@@ -113,13 +129,13 @@ def main(argv):
         return 0 if argv[:1] in (["-h"], ["--help"]) else 3
     try:
         owner, repo, number = parse(argv[0])
-        issues = fetch(owner, repo, number)
+        issues, pulls = fetch(owner, repo, number)
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         print("isitfree: " + clean(str(error)), file=sys.stderr)
         return 3
     level = FREE
     for issue in issues:
-        level, reasons = verdict(issue)
+        level, reasons = verdict(issue, pulls)
         print("%-5s #%d %s" % (NAMES[level], issue["number"], clean(issue["title"])))
         for reason in reasons:
             print("      - " + clean(reason))

@@ -8,8 +8,9 @@ isitfree = importlib.util.module_from_spec(importlib.util.spec_from_loader("isit
 loader.exec_module(isitfree)
 
 
-def issue(body="", comments=(), prs=(), state="OPEN", assignees=0):
+def issue(body="", comments=(), prs=(), state="OPEN", assignees=0, title="t"):
     return {
+        "title": title,
         "state": state,
         "body": body,
         "assignees": {"totalCount": assignees},
@@ -47,6 +48,13 @@ class Verdict(unittest.TestCase):
     def test_quotes_and_unticked_boxes_are_not_claims(self):
         self.assertEqual(self.level(comments=["> I'm working on this"]), isitfree.FREE)
         self.assertEqual(self.level(body="- [ ] I'm willing to submit a PR"), isitfree.FREE)
+
+    def test_open_pull_request_with_a_similar_title_asks_for_a_check(self):
+        report = issue(title="Editing a long WebSocket text message can corrupt characters")
+        fix = {"url": "p/1", "title": "Keep multi-byte characters intact when fragmenting WebSocket messages"}
+        other = {"url": "p/2", "title": "Fix a crash when reading a WebSocket frame"}
+        self.assertEqual(isitfree.verdict(report, [fix])[0], isitfree.CHECK)
+        self.assertEqual(isitfree.verdict(report, [other])[0], isitfree.FREE)
 
 
 class Input(unittest.TestCase):

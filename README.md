@@ -36,14 +36,14 @@ Give it `OWNER/REPO` alone to check the 30 newest open issues.
 | Verdict | Exit code | Meaning |
 | --- | --- | --- |
 | FREE | 0 | No sign that anyone has it |
-| CHECK | 1 | Read the thread first: a claim, an offer, a merged pull request or "looks fixed" |
+| CHECK | 1 | Read the thread first: a claim, an offer, a merged pull request, an open one with a similar title, or "looks fixed" |
 | TAKEN | 2 | Closed, assigned, or an open pull request mentions it |
 
 Errors exit with 3. When checking a whole repository, success exits with 0.
 
 ## What it cannot tell you
 
-- A pull request that never mentions the issue is invisible to it.
+- A pull request that never mentions the issue is only found by a similar title, among the 100 newest open ones.
 - A pull request that only mentions the issue in passing still counts.
 - Comment matching is a short list of English phrases.
 - It reads the last 100 linked events and the last 50 comments.
