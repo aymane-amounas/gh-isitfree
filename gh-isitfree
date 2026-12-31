@@ -29,6 +29,8 @@ MANY = ("query($o:String!,$r:String!){repository(owner:$o,name:$r){issues(first:
 CLAIM = re.compile(
     r"\b(i(?:'|’)?d like to (?:work on|take)|i would like to (?:work on|take)|"
     r"i(?:'|’)?m (?:now )?working on|i am working on|i(?:'|’)?ll (?:take|work on|open a pr|send a pr)|"
+    r"i(?:(?:'|’)?m| am) (?:planning|going) to (?:implement|fix|work on|take)|"
+    r"i plan to (?:implement|fix|work on|take)|i(?:'|’)?ll (?:implement|fix)|"
     r"can i (?:work on|take)|assign (?:this |it )?(?:issue )?to me)\b", re.I)
 FIXED = re.compile(r"\b(looks? fixed|already (?:been )?fixed|fixed (?:on|in) (?:`?(?:main|master)`?|v?\d))", re.I)
 OFFER = re.compile(
