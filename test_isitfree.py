@@ -38,6 +38,8 @@ class Verdict(unittest.TestCase):
             {"prs": ["MERGED"]},
             {"comments": ["This looks fixed on `main`."]},
             {"comments": ["I'd like to work on this"]},
+            {"comments": ["Yes, I'm planning to implement the fix myself."]},
+            {"comments": ["I plan to work on this."]},
             {"body": "I have a patch and can open a PR."},
         ):
             self.assertEqual(self.level(**kwargs), isitfree.CHECK, kwargs)
